@@ -19,6 +19,8 @@
 
 all() ->
     [override_propagators,
+     random_flag,
+     random_flag_custom_id_generator,
      {group, w3c},
      {group, b3multi},
      {group, b3}].
@@ -68,7 +70,8 @@ propagation(Config) ->
                       span_id=SpanId} = ?start_span(<<"span-1">>),
     ?set_current_span(SpanCtx),
 
-    ?assertMatch(#span_ctx{trace_flags=1}, ?current_span_ctx),
+    %% sampled and random flags are set for a root span of the default id generator
+    ?assertMatch(#span_ctx{trace_flags=3}, ?current_span_ctx),
     ?assertMatch(#span_ctx{is_recording=true}, ?current_span_ctx),
 
 
@@ -125,11 +128,149 @@ propagation(Config) ->
 
     ok.
 
+random_flag(_Config) ->
+    otel_ctx:clear(),
+    Extract = fun(Flags) ->
+                      otel_propagator_trace_context:extract(
+                        otel_ctx:new(),
+                        [{<<"traceparent">>,
+                          <<"00-3c2cb76f96e2525a48fc2f63cd27d288-4638fc791c8ecba3-", Flags/binary>>}],
+                        fun otel_propagator_text_map:default_carrier_keys/1,
+                        fun otel_propagator_text_map:default_carrier_get/2, [])
+              end,
+    Inject = fun(SpanCtx) ->
+                     Ctx = otel_tracer:set_current_span(otel_ctx:new(), SpanCtx),
+                     [{<<"traceparent">>, TraceParent}] =
+                         otel_propagator_trace_context:inject(
+                           Ctx, [], fun otel_propagator_text_map:default_carrier_set/3, []),
+                     binary:part(TraceParent, byte_size(TraceParent), -2)
+             end,
+    Tracer = opentelemetry:get_tracer(),
+
+    %% the default id generator creates random trace ids so root spans have the random flag
+    Root = otel_tracer:start_span(otel_ctx:new(), Tracer, <<"root">>, #{}),
+    ?assertMatch(#span_ctx{trace_flags=3}, Root),
+    ?assert(?IS_RANDOM(Root#span_ctx.trace_flags)),
+    ?assertEqual(<<"03">>, Inject(Root)),
+
+    %% local child inherits the random flag along with the trace id
+    LocalChild = otel_tracer:start_span(otel_tracer:set_current_span(otel_ctx:new(), Root),
+                                        Tracer, <<"local-child">>, #{}),
+    ?assertMatch(#span_ctx{trace_flags=3}, LocalChild),
+
+    %% the random flag of a remote parent is kept, whether it is sampled or not
+    lists:foreach(fun({ParentFlags, ChildFlags}) ->
+                          Child = otel_tracer:start_span(Extract(ParentFlags), Tracer, <<"child">>, #{}),
+                          ?assertMatch({ParentFlags, #span_ctx{trace_flags=ChildFlags}},
+                                       {ParentFlags, Child}),
+                          ?assertEqual(ParentFlags, Inject(Child))
+                  end, [{<<"00">>, 0}, {<<"01">>, 1}, {<<"02">>, 2}, {<<"03">>, 3}]),
+
+    %% the random flag is preserved independently when a sampler overrides the parent's sampled decision
+    {TracerModule, TracerConfig=#tracer{}} = Tracer,
+    AlwaysOnTracer = {TracerModule, TracerConfig#tracer{sampler=otel_sampler:new(always_on)}},
+    AlwaysOffTracer = {TracerModule, TracerConfig#tracer{sampler=otel_sampler:new(always_off)}},
+    lists:foreach(fun({ParentFlags, ChildFlags, ExpectedInject}) ->
+                          Child = otel_tracer:start_span(Extract(ParentFlags), AlwaysOnTracer, <<"child">>, #{}),
+                          ?assertMatch({ParentFlags, #span_ctx{trace_flags=ChildFlags}},
+                                       {ParentFlags, Child}),
+                          ?assertEqual(ExpectedInject, Inject(Child))
+                  end, [{<<"00">>, 1, <<"01">>},
+                        {<<"01">>, 1, <<"01">>},
+                        {<<"02">>, 3, <<"03">>},
+                        {<<"03">>, 3, <<"03">>}]),
+    lists:foreach(fun({ParentFlags, ChildFlags, ExpectedInject}) ->
+                          Child = otel_tracer:start_span(Extract(ParentFlags), AlwaysOffTracer, <<"child">>, #{}),
+                          ?assertMatch({ParentFlags, #span_ctx{trace_flags=ChildFlags}},
+                                       {ParentFlags, Child}),
+                          ?assertEqual(ExpectedInject, Inject(Child))
+                  end, [{<<"00">>, 0, <<"00">>},
+                        {<<"01">>, 0, <<"00">>},
+                        {<<"02">>, 2, <<"02">>},
+                        {<<"03">>, 2, <<"02">>}]),
+
+    ok.
+
+random_flag_custom_id_generator(_Config) ->
+    %% a generator that doesn't implement the optional callback is not assumed to be random
+    ?assert(otel_id_generator:is_trace_id_random(otel_id_generator)),
+    ?assertNot(otel_id_generator:is_trace_id_random(?MODULE)),
+
+    %% whether the trace ids are random is resolved when the tracer is created
+    ?assertMatch({_, #tracer{id_generator=otel_id_generator, trace_id_random=true}},
+                 opentelemetry:get_tracer()),
+
+    %% custom generators that export `is_trace_id_random/0' returning true or false
+    meck:new(custom_random_id_gen, [non_strict]),
+    meck:new(custom_non_random_id_gen, [non_strict]),
+    try
+        meck:expect(custom_random_id_gen, generate_trace_id, fun() -> 16#123 end),
+        meck:expect(custom_random_id_gen, generate_span_id, fun() -> 16#456 end),
+        meck:expect(custom_random_id_gen, is_trace_id_random, fun() -> true end),
+
+        meck:expect(custom_non_random_id_gen, generate_trace_id, fun() -> 16#789 end),
+        meck:expect(custom_non_random_id_gen, generate_span_id, fun() -> 16#def end),
+        meck:expect(custom_non_random_id_gen, is_trace_id_random, fun() -> false end),
+
+        ?assert(otel_id_generator:is_trace_id_random(custom_random_id_gen)),
+        ?assertNot(otel_id_generator:is_trace_id_random(custom_non_random_id_gen)),
+
+        NotRandomTracer = restart_with_id_generator(?MODULE),
+        ?assertMatch({_, #tracer{id_generator=?MODULE, trace_id_random=false}}, NotRandomTracer),
+        ?assertMatch(#span_ctx{trace_id=16#abc, trace_flags=1},
+                     otel_tracer:start_span(otel_ctx:new(), NotRandomTracer, <<"span">>, #{})),
+
+        meck:reset(custom_random_id_gen),
+        CustomRandomTracer = restart_with_id_generator(custom_random_id_gen),
+        ?assertMatch({_, #tracer{id_generator=custom_random_id_gen, trace_id_random=true}},
+                     CustomRandomTracer),
+        ?assertMatch(#span_ctx{trace_id=16#123, trace_flags=3},
+                     otel_tracer:start_span(otel_ctx:new(), CustomRandomTracer, <<"span">>, #{})),
+        ?assertMatch(#span_ctx{trace_id=16#123, trace_flags=3},
+                     otel_tracer:start_span(otel_ctx:new(), CustomRandomTracer, <<"span">>, #{})),
+        %% the generator is asked once, when the tracer is created, not for each root span
+        ?assertEqual(1, meck:num_calls(custom_random_id_gen, is_trace_id_random, [])),
+        ?assertEqual(2, meck:num_calls(custom_random_id_gen, generate_trace_id, [])),
+
+        CustomNotRandomTracer = restart_with_id_generator(custom_non_random_id_gen),
+        ?assertMatch({_, #tracer{id_generator=custom_non_random_id_gen, trace_id_random=false}},
+                     CustomNotRandomTracer),
+        ?assertMatch(#span_ctx{trace_id=16#789, trace_flags=1},
+                     otel_tracer:start_span(otel_ctx:new(), CustomNotRandomTracer, <<"span">>, #{}))
+    after
+        %% back to the default id generator before the mocks are removed
+        _ = application:stop(opentelemetry),
+        application:unset_env(opentelemetry, id_generator),
+        {ok, _} = application:ensure_all_started(opentelemetry),
+        meck:unload(custom_random_id_gen),
+        meck:unload(custom_non_random_id_gen)
+    end,
+
+    ?assertMatch({_, #tracer{id_generator=otel_id_generator, trace_id_random=true}},
+                 opentelemetry:get_tracer()),
+
+    ok.
+
+%% restart the SDK with `IdGenerator' configured and return the new default tracer
+restart_with_id_generator(IdGenerator) ->
+    _ = application:stop(opentelemetry),
+    application:set_env(opentelemetry, id_generator, IdGenerator),
+    {ok, _} = application:ensure_all_started(opentelemetry),
+    opentelemetry:get_tracer().
+
+%% `otel_id_generator' callbacks, without the optional `is_trace_id_random/0'
+generate_trace_id() ->
+    16#abc.
+
+generate_span_id() ->
+    16#def.
+
 override_propagators(_Config) ->
     SpanCtx=#span_ctx{} = ?start_span(<<"span-1">>),
     ?set_current_span(SpanCtx),
 
-    ?assertMatch(#span_ctx{trace_flags=1}, ?current_span_ctx),
+    %% sampled and random flags are set for a root span of the default id generator
+    ?assertMatch(#span_ctx{trace_flags=3}, ?current_span_ctx),
     ?assertMatch(#span_ctx{is_recording=true}, ?current_span_ctx),
 
 
@@ -199,7 +340,7 @@ assert_not_exported(Tid, #span_ctx{trace_id=TraceId,
 
 trace_context(w3c, EncodedTraceId, EncodedSpanId) ->
     [{<<"traceparent">>,
-     iolist_to_binary([<<"00">>, "-", EncodedTraceId,"-", EncodedSpanId, "-", <<"01">>])}];
+     iolist_to_binary([<<"00">>, "-", EncodedTraceId,"-", EncodedSpanId, "-", <<"03">>])}];
 trace_context(b3multi, EncodedTraceId, EncodedSpanId) ->
     [{<<"X-B3-Sampled">>, <<"1">>},
      {<<"X-B3-SpanId">>, iolist_to_binary(EncodedSpanId)},

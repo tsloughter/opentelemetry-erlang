@@ -104,7 +104,7 @@ encode_span_ctx(#span_ctx{trace_id=TraceId,
     {encode_traceparent(TraceId, SpanId, TraceOptions), otel_tracestate:encode_header(TraceState)}.
 
 encode_traceparent(TraceId, SpanId, TraceOptions) ->
-    Options = case TraceOptions band 1 of 1 -> <<"01">>; _ -> <<"00">> end,
+    Options = encode_trace_flags(TraceOptions),
     {ok, EncodedTraceId} = otel_utils:format_binary_string("~32.16.0b", [TraceId]),
     {ok, EncodedSpanId} = otel_utils:format_binary_string("~16.16.0b", [SpanId]),
     otel_utils:assert_to_binary([?VERSION, "-", EncodedTraceId, "-",
@@ -141,9 +141,32 @@ to_span_ctx(Version, TraceId, SpanId, Opts) ->
         _ = binary_to_integer(Version, 16),
         otel_tracer:from_remote_span(binary_to_integer(TraceId, 16),
                                      binary_to_integer(SpanId, 16),
-                                     case Opts of <<"01">> -> 1; <<"00">> -> 0; _ -> error(badarg) end)
+                                     decode_trace_flags(Opts))
     catch
         %% to integer from base 16 string failed
         error:badarg ->
             undefined
     end.
+
+%% only the flags defined by W3C Trace Context Level 2 (sampled and random)
+%% are propagated, all other bits must be set to zero on outgoing requests
+encode_trace_flags(TraceFlags) ->
+    case TraceFlags band ?KNOWN_TRACE_FLAGS of
+        0 -> <<"00">>;
+        1 -> <<"01">>;
+        2 -> <<"02">>;
+        3 -> <<"03">>
+    end.
+
+%% any 2 lowercase hex digits are valid trace flags. Bits this version of
+%% the propagator does not know the meaning of are ignored instead of the
+%% whole header being discarded.
+decode_trace_flags(<<High, Low>>) ->
+    ((hex_digit(High) bsl 4) bor hex_digit(Low)) band ?KNOWN_TRACE_FLAGS.
+
+hex_digit(C) when C >= $0, C =< $9 ->
+    C - $0;
+hex_digit(C) when C >= $a, C =< $f ->
+    C - $a + 10;
+hex_digit(_) ->
+    error(badarg).

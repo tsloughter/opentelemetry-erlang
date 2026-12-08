@@ -347,6 +347,10 @@ span_flags(_Config) ->
     ?assertEqual(16#100, otel_otlp_traces:build_span_flags(undefined, 0)), %% 0x100 - no parent
     ?assertEqual(16#101, otel_otlp_traces:build_span_flags(false, 1)),   %% 0x101 - local parent with sampled flag
     ?assertEqual(16#301, otel_otlp_traces:build_span_flags(true, 1)),    %% 0x301 - remote parent with sampled flag
+    ?assertEqual(16#102, otel_otlp_traces:build_span_flags(false, 2)),   %% 0x102 - local parent with random flag
+    ?assertEqual(16#302, otel_otlp_traces:build_span_flags(true, 2)),    %% 0x302 - remote parent with random flag
+    ?assertEqual(16#103, otel_otlp_traces:build_span_flags(false, 3)),   %% 0x103 - local parent with sampled and random flags
+    ?assertEqual(16#303, otel_otlp_traces:build_span_flags(true, 3)),    %% 0x303 - remote parent with sampled and random flags
 
     %% Test span with local parent
     TraceId = otel_id_generator:generate_trace_id(),

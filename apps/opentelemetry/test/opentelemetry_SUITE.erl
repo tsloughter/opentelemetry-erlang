@@ -922,14 +922,15 @@ root_span_sampling_always_off(_Config) ->
     Sampler = otel_sampler:new(always_off),
     Tracer1 = {TracerModule, TracerConfig#tracer{sampler=Sampler}},
 
+    %% only the random flag is set, not the sampled flag
     SpanCtx1 = otel_tracer:start_span(Tracer1, <<"span-1">>, #{}),
     ?assertMatch(false, SpanCtx1#span_ctx.is_recording),
-    ?assertMatch(0, SpanCtx1#span_ctx.trace_flags),
+    ?assertMatch(2, SpanCtx1#span_ctx.trace_flags),
 
     otel_tracer:set_current_span(SpanCtx1),
     SpanCtx2 = otel_tracer:start_span(Tracer, <<"span-2">>, #{}),
     ?assertMatch(false, SpanCtx2#span_ctx.is_recording),
-    ?assertMatch(0, SpanCtx2#span_ctx.trace_flags),
+    ?assertMatch(2, SpanCtx2#span_ctx.trace_flags),
 
     ok.
 
@@ -941,12 +942,12 @@ root_span_sampling_always_on(_Config) ->
 
     SpanCtx1 = otel_tracer:start_span(Tracer1, <<"span-1">>, #{}),
     ?assertMatch(true, SpanCtx1#span_ctx.is_recording),
-    ?assertMatch(1, SpanCtx1#span_ctx.trace_flags),
+    ?assertMatch(3, SpanCtx1#span_ctx.trace_flags),
 
     otel_tracer:set_current_span(SpanCtx1),
     SpanCtx2 = otel_tracer:start_span(Tracer, <<"span-2">>, #{}),
     ?assertMatch(true, SpanCtx2#span_ctx.is_recording),
-    ?assertMatch(1, SpanCtx1#span_ctx.trace_flags),
+    ?assertMatch(3, SpanCtx2#span_ctx.trace_flags),
 
     ok.
 
@@ -963,14 +964,14 @@ record_but_not_sample(Config) ->
 
     SpanCtx1 = otel_tracer:start_span(Tracer, <<"span-record-and-sample">>, #{}),
     ?assertEqual(true, SpanCtx1#span_ctx.is_recording),
-    ?assertEqual(1, SpanCtx1#span_ctx.trace_flags),
+    ?assertEqual(3, SpanCtx1#span_ctx.trace_flags),
 
     ?set_current_span(SpanCtx1),
     ?assertMatch(SpanCtx1, ?current_span_ctx),
 
     SpanCtx2 = otel_tracer:start_span(Tracer, <<"span-record">>, #{}),
     ?assertEqual(true, SpanCtx2#span_ctx.is_recording),
-    ?assertEqual(0, SpanCtx2#span_ctx.trace_flags),
+    ?assertEqual(2, SpanCtx2#span_ctx.trace_flags),
 
     ?set_current_span(SpanCtx2),
     otel_span:end_span(SpanCtx2),

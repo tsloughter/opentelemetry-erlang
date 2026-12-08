@@ -70,7 +70,8 @@ init([Name, SpanProcessorSup, Resource, #{id_generator := IdGeneratorModule,
                      sampler=Sampler,
                      on_start_processors=on_start(Processors1),
                      on_end_processors=on_end(Processors1),
-                     id_generator=IdGeneratorModule},
+                     id_generator=IdGeneratorModule,
+                     trace_id_random=otel_id_generator:is_trace_id_random(IdGeneratorModule)},
 
     %% TODO: don't do this if its already set?
     opentelemetry:set_default_tracer(Name, {otel_tracer_default, Tracer}),

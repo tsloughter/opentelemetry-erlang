@@ -19,7 +19,7 @@
                             <<"00-10000000000000000000000000000000-1000000000000000-00">>}]).
 
 all() ->
-    [tracestate, tracestate_key_grammar, rewrite, {group, absence_of_an_installed_sdk}, custom_propagator].
+    [tracestate, tracestate_key_grammar, trace_flags, rewrite, {group, absence_of_an_installed_sdk}, custom_propagator].
 
 groups() ->
     %% Tests of Behavior of the API in the absence of an installed SDK
@@ -39,6 +39,59 @@ init_per_suite(Config) ->
     Config.
 
 end_per_suite(_Config) ->
+    ok.
+
+trace_flags(_Config) ->
+    Extract = fun(Flags) ->
+                      Ctx = otel_propagator_trace_context:extract(
+                              otel_ctx:new(),
+                              [{<<"traceparent">>,
+                                <<"00-10000000000000000000000000000000-1000000000000000-", Flags/binary>>}],
+                              fun otel_propagator_text_map:default_carrier_keys/1,
+                              fun otel_propagator_text_map:default_carrier_get/2, []),
+                      otel_tracer:current_span_ctx(Ctx)
+              end,
+    Inject = fun(TraceFlags) ->
+                     SpanCtx = #span_ctx{trace_id=21267647932558653966460912964485513216,
+                                         hex_trace_id= <<"10000000000000000000000000000000">>,
+                                         span_id=1152921504606846976,
+                                         hex_span_id= <<"1000000000000000">>,
+                                         trace_flags=TraceFlags},
+                     Ctx = otel_tracer:set_current_span(otel_ctx:new(), SpanCtx),
+                     otel_propagator_trace_context:inject(
+                       Ctx, [], fun otel_propagator_text_map:default_carrier_set/3, [])
+             end,
+
+    ?assertMatch(#span_ctx{trace_flags=0}, Extract(<<"00">>)),
+    ?assertMatch(#span_ctx{trace_flags=1}, Extract(<<"01">>)),
+    %% random flag from W3C Trace Context Level 2
+    ?assertMatch(#span_ctx{trace_flags=2}, Extract(<<"02">>)),
+    ?assertMatch(#span_ctx{trace_flags=3}, Extract(<<"03">>)),
+    ?assert(?IS_RANDOM((Extract(<<"03">>))#span_ctx.trace_flags)),
+    ?assert(not ?IS_RANDOM((Extract(<<"01">>))#span_ctx.trace_flags)),
+
+    %% flags that aren't known are ignored, not a reason to drop the traceparent
+    ?assertMatch(#span_ctx{trace_flags=3}, Extract(<<"ff">>)),
+    ?assertMatch(#span_ctx{trace_flags=1}, Extract(<<"09">>)),
+    ?assertMatch(#span_ctx{trace_flags=0}, Extract(<<"a4">>)),
+
+    %% flags must be 2 lowercase hex digits
+    ?assertEqual(undefined, Extract(<<"0g">>)),
+    ?assertEqual(undefined, Extract(<<"-1">>)),
+    ?assertEqual(undefined, Extract(<<"FF">>)),
+    ?assertEqual(undefined, Extract(<<"1">>)),
+
+    Header = fun(Flags) ->
+                     [{<<"traceparent">>,
+                       <<"00-10000000000000000000000000000000-1000000000000000-", Flags/binary>>}]
+             end,
+    ?assertEqual(Header(<<"00">>), Inject(0)),
+    ?assertEqual(Header(<<"01">>), Inject(1)),
+    ?assertEqual(Header(<<"02">>), Inject(2)),
+    ?assertEqual(Header(<<"03">>), Inject(3)),
+    %% only known flags are sent
+    ?assertEqual(Header(<<"03">>), Inject(16#ff)),
+
     ok.
 
 tracestate(_Config) ->

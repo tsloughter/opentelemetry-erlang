@@ -26,6 +26,7 @@
          handle_cast/2]).
 
 -export([start_span/7,
+         start_span/8,
          end_span/1,
          end_span/2,
          get_ctx/1,
@@ -55,7 +56,22 @@ start_link(Opts) ->
                  otel_span:start_config(), fun(), otel_tracer_server:instrumentation_scope() | undefined)
                 -> opentelemetry:span_ctx().
 start_span(Ctx, Name, Sampler, IdGeneratorModule, Opts, Processors, InstrumentationScope) ->
-    case otel_span_utils:start_span(Ctx, Name, Sampler, IdGeneratorModule, Opts) of
+    start_span(Ctx, Name, Sampler, IdGeneratorModule,
+               otel_id_generator:is_trace_id_random(IdGeneratorModule),
+               Opts, Processors, InstrumentationScope).
+
+%% @doc Start a span and insert into the active span ets table.
+%%
+%% `IsTraceIdRandom' is whether the trace ids of `IdGeneratorModule' meet the
+%% W3C Trace Context Level 2 randomness requirements, see
+%% {@link otel_id_generator:is_trace_id_random/1}. Passing it in lets the
+%% caller resolve it once instead of it being looked up for every span.
+-spec start_span(otel_ctx:t(), opentelemetry:span_name(), otel_sampler:t(), otel_id_generator:t(),
+                 boolean(), otel_span:start_config(), fun(),
+                 otel_tracer_server:instrumentation_scope() | undefined)
+                -> opentelemetry:span_ctx().
+start_span(Ctx, Name, Sampler, IdGeneratorModule, IsTraceIdRandom, Opts, Processors, InstrumentationScope) ->
+    case otel_span_utils:start_span(Ctx, Name, Sampler, IdGeneratorModule, IsTraceIdRandom, Opts) of
         {SpanCtx=#span_ctx{is_recording=true}, Span=#span{}} ->
             Span1 = Span#span{instrumentation_scope=InstrumentationScope},
             Span2 = Processors(Ctx, Span1),
@@ -99,12 +115,14 @@ end_span(_, _, _) ->
 get_ctx(#span{trace_id=TraceId,
               span_id=SpanId,
               tracestate=TraceState,
+              trace_flags=TraceFlags,
               is_recording=IsRecording}) ->
     #span_ctx{trace_id=TraceId,
               hex_trace_id=otel_utils:encode_hex(<<TraceId:128>>),
               span_id=SpanId,
               hex_span_id=otel_utils:encode_hex(<<SpanId:64>>),
               tracestate=TraceState,
+              trace_flags=TraceFlags,
               is_recording=IsRecording}.
 
 -spec set_attribute(opentelemetry:span_ctx() | undefined,

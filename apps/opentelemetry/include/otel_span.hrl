@@ -54,7 +54,7 @@
           %% An optional final status for this span.
           status                  :: opentelemetry:status() | undefined | '_',
 
-          %% 8-bit integer, lowest bit is if it is sampled
+          %% 8-bit bitfield: bit 0 is sampled, bit 1 is random (W3C Trace Context Level 2)
           trace_flags = 1         :: integer() | undefined | '_',
 
           %% this field is not propagated and is only here as an implementation optimization

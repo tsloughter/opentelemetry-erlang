@@ -118,7 +118,13 @@ span_id(#span_ctx{span_id=SpanId}) ->
 hex_span_ctx(SpanCtx = #span_ctx{trace_flags=TraceFlags}) ->
     TraceIdBin = hex_trace_id(SpanCtx),
     SpanIdBin = hex_span_id(SpanCtx),
-    TraceFlagsBin = case TraceFlags band 1 of 1 -> <<"01">>; _ -> <<"00">> end,
+    %% only the sampled and random flags are defined by W3C Trace Context
+    TraceFlagsBin = case TraceFlags band ?KNOWN_TRACE_FLAGS of
+                        0 -> <<"00">>;
+                        1 -> <<"01">>;
+                        2 -> <<"02">>;
+                        3 -> <<"03">>
+                    end,
     #{otel_trace_id => TraceIdBin,
       otel_span_id => SpanIdBin,
       otel_trace_flags => TraceFlagsBin};

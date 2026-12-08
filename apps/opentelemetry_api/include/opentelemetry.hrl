@@ -27,8 +27,18 @@
 %% an attribute's value can be a function to only evaluate the value if it
 %% is actually used (at the time of exporting).
 
+%% W3C Trace Context Level 2 trace flags
+-define(TRACE_FLAG_SAMPLED, 1).
+-define(TRACE_FLAG_RANDOM, 2).
+-define(KNOWN_TRACE_FLAGS, (?TRACE_FLAG_SAMPLED bor ?TRACE_FLAG_RANDOM)).
+
 %% for use in guards: sampling bit is the first bit in 8-bit trace options
--define(IS_SAMPLED(TraceFlags), (TraceFlags band 1) =/= 0).
+-define(IS_SAMPLED(TraceFlags), (((TraceFlags) band ?TRACE_FLAG_SAMPLED) =/= 0)).
+
+%% for use in guards: the W3C Trace Context Level 2 random flag is the second
+%% bit in 8-bit trace options. When set, at least the 7 rightmost bytes of the
+%% trace id were generated randomly.
+-define(IS_RANDOM(TraceFlags), (((TraceFlags) band ?TRACE_FLAG_RANDOM) =/= 0)).
 
 -define(SPAN_KIND_INTERNAL, internal).
 -define(SPAN_KIND_SERVER, server).
@@ -55,7 +65,7 @@
           span_id           :: opentelemetry:span_id(),
           %% 64 bit int span id encoded as hex binary string
           hex_span_id       :: opentelemetry:hex_span_id(),
-          %% 8-bit integer, lowest bit is if it is sampled
+          %% 8-bit bitfield: bit 0 is sampled, bit 1 is random (W3C Trace Context Level 2)
           trace_flags = 0   :: integer(),
           %% Tracestate represents tracing-system specific context in a list of key-value pairs.
           %% Tracestate allows different vendors propagate additional information and

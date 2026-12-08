@@ -16,7 +16,7 @@
 %%%-------------------------------------------------------------------------
 -module(otel_span_utils).
 
--export([start_span/5,
+-export([start_span/6,
          end_span/1,
          end_span/2]).
 
@@ -24,9 +24,14 @@
 -include("otel_sampler.hrl").
 -include("otel_span.hrl").
 
+%% `IsTraceIdRandom' is whether the trace ids created by `IdGenerator' meet the
+%% W3C Trace Context Level 2 randomness requirements. It is a static property
+%% of the generator so the caller resolves it once, when the tracer is created,
+%% with `otel_id_generator:is_trace_id_random/1'.
 -spec start_span(otel_ctx:t(), opentelemetry:span_name(), otel_sampler:t(), otel_id_generator:t(),
-                 otel_span:start_config()) -> {opentelemetry:span_ctx(), opentelemetry:span() | undefined}.
-start_span(Ctx, Name, Sampler, IdGenerator, Opts) ->
+                 boolean(), otel_span:start_config()) ->
+          {opentelemetry:span_ctx(), opentelemetry:span() | undefined}.
+start_span(Ctx, Name, Sampler, IdGenerator, IsTraceIdRandom, Opts) ->
     SpanAttributeCountLimit = otel_span_limits:attribute_count_limit(),
     SpanAttributeValueLengthLimit= otel_span_limits:attribute_value_length_limit(),
     EventCountLimit = otel_span_limits:event_count_limit(),
@@ -47,16 +52,21 @@ start_span(Ctx, Name, Sampler, IdGenerator, Opts) ->
     Kind = maps:get(kind, Opts),
     StartTime = maps:get(start_time, Opts),
 
-    new_span(Ctx, Name, Sampler, IdGenerator, StartTime, Kind, Attributes, Events, Links).
+    new_span(Ctx, Name, Sampler, IdGenerator, IsTraceIdRandom, StartTime, Kind, Attributes, Events, Links).
 
-new_span(Ctx, Name, Sampler, IdGeneratorModule, StartTime, Kind, Attributes, Events, Links) ->
-    {NewSpanCtx, ParentSpanId, ParentIsRemote} = new_span_ctx(Ctx, IdGeneratorModule),
+new_span(Ctx, Name, Sampler, IdGeneratorModule, IsTraceIdRandom, StartTime, Kind, Attributes, Events, Links) ->
+    {NewSpanCtx, ParentSpanId, ParentIsRemote} = new_span_ctx(Ctx, IdGeneratorModule, IsTraceIdRandom),
 
     TraceId = NewSpanCtx#span_ctx.trace_id,
     SpanId = NewSpanCtx#span_ctx.span_id,
 
-    {TraceFlags, IsRecording, SamplerAttributes, TraceState} =
+    {SampledFlag, IsRecording, SamplerAttributes, TraceState} =
         sample(Ctx, Sampler, TraceId, Links, Name, Kind, otel_attributes:map(Attributes)),
+
+    %% the random flag is a property of the trace id so it is kept as is: set
+    %% for a root span if the id generator creates random trace ids or
+    %% inherited from the parent that the trace id comes from
+    TraceFlags = SampledFlag bor (NewSpanCtx#span_ctx.trace_flags band ?TRACE_FLAG_RANDOM),
 
     Span = #span{trace_id=TraceId,
                  span_id=SpanId,
@@ -77,14 +87,14 @@ new_span(Ctx, Name, Sampler, IdGeneratorModule, StartTime, Kind, Attributes, Eve
                          is_valid=true,
                          is_recording=IsRecording}, Span}.
 
--spec new_span_ctx(otel_ctx:t(), otel_id_generator:t()) ->
+-spec new_span_ctx(otel_ctx:t(), otel_id_generator:t(), boolean()) ->
           {opentelemetry:span_ctx(), opentelemetry:span_id() | undefined, boolean() | undefined}.
-new_span_ctx(Ctx, IdGeneratorModule) ->
+new_span_ctx(Ctx, IdGeneratorModule, IsTraceIdRandom) ->
     case otel_tracer:current_span_ctx(Ctx) of
         undefined ->
-            {root_span_ctx(IdGeneratorModule), undefined, undefined};
+            {root_span_ctx(IdGeneratorModule, IsTraceIdRandom), undefined, undefined};
         #span_ctx{is_valid=false} ->
-            {root_span_ctx(IdGeneratorModule), undefined, undefined};
+            {root_span_ctx(IdGeneratorModule, IsTraceIdRandom), undefined, undefined};
         ParentSpanCtx=#span_ctx{span_id=ParentSpanId, is_remote=ParentIsRemote} ->
             %% keep the rest of the parent span ctx, simply need to update the span_id
             SpanId = IdGeneratorModule:generate_span_id(),
@@ -92,17 +102,21 @@ new_span_ctx(Ctx, IdGeneratorModule) ->
             {ParentSpanCtx#span_ctx{span_id=SpanId, hex_span_id=HexSpanId}, ParentSpanId, ParentIsRemote}
     end.
 
-root_span_ctx(IdGeneratorModule) ->
+root_span_ctx(IdGeneratorModule, IsTraceIdRandom) ->
     TraceId = IdGeneratorModule:generate_trace_id(),
     HexTraceId = otel_utils:encode_hex(<<TraceId:128>>),
     SpanId = IdGeneratorModule:generate_span_id(),
     HexSpanId = otel_utils:encode_hex(<<SpanId:64>>),
+    TraceFlags = case IsTraceIdRandom of
+                     true -> ?TRACE_FLAG_RANDOM;
+                     false -> 0
+                 end,
     #span_ctx{trace_id=TraceId,
               hex_trace_id=HexTraceId,
               span_id=SpanId,
               hex_span_id=HexSpanId,
               is_valid=true,
-              trace_flags=0}.
+              trace_flags=TraceFlags}.
 
 %%--------------------------------------------------------------------
 %% @doc

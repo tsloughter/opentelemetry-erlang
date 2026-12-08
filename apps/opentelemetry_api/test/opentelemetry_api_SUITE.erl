@@ -263,4 +263,12 @@ hex_trace_ids(_Config) ->
                    otel_span_id => HexSpanId,
                    otel_trace_flags => <<"00">>},
                  otel_span:hex_span_ctx(SpanCtx)),
+    ?assertMatch(#{otel_trace_flags := <<"01">>},
+                 otel_span:hex_span_ctx(SpanCtx#span_ctx{trace_flags=1})),
+    ?assertMatch(#{otel_trace_flags := <<"02">>},
+                 otel_span:hex_span_ctx(SpanCtx#span_ctx{trace_flags=2})),
+    ?assertMatch(#{otel_trace_flags := <<"03">>},
+                 otel_span:hex_span_ctx(SpanCtx#span_ctx{trace_flags=3})),
+    ?assertMatch(#{otel_trace_flags := <<"03">>},
+                 otel_span:hex_span_ctx(SpanCtx#span_ctx{trace_flags=16#ff})),
     ok.
