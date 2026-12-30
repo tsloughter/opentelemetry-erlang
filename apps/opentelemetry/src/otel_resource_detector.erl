@@ -270,7 +270,7 @@ add_service_instance(Resource) ->
                 false ->
                     case erlang:node() of
                         nonode@nohost ->
-                            ServiceInstanceId = otel_id_generator:generate_trace_id(),
+                            ServiceInstanceId = random_service_instance_id(),
                             ServiceInstanceResource = otel_resource:create([{'service.instance.id', ServiceInstanceId}]),
                             otel_resource:merge(ServiceInstanceResource, Resource);
                         ServiceInstance ->
@@ -280,7 +280,7 @@ add_service_instance(Resource) ->
                                     ServiceInstanceResource = otel_resource:create([{'service.instance.id', ServiceInstance1}]),
                                     otel_resource:merge(ServiceInstanceResource, Resource);
                                 _Match ->
-                                    ServiceInstanceId = otel_id_generator:generate_trace_id(),
+                                    ServiceInstanceId = random_service_instance_id(),
                                     ServiceInstanceResource = otel_resource:create([{'service.instance.id', ServiceInstanceId}]),
                                     otel_resource:merge(ServiceInstanceResource, Resource)
                             end
@@ -293,6 +293,14 @@ add_service_instance(Resource) ->
                                                              otel_utils:assert_to_binary(ServiceInstance)}]),
             otel_resource:merge(ServiceInstanceResource, Resource)
     end.
+
+%% semantic conventions recommend a random (version 4) UUID, in its string form, when
+%% there is no inherent unique id to use for `service.instance.id'
+random_service_instance_id() ->
+    <<A:32, B:16, _Version:4, C:12, _Variant:2, D:14, E:48>> = <<(otel_id_generator:generate_trace_id()):128>>,
+    {ok, UUID} = otel_utils:format_binary_string("~8.16.0b-~4.16.0b-~4.16.0b-~4.16.0b-~12.16.0b",
+                                                 [A, B, 16#4000 bor C, 16#8000 bor D, E]),
+    UUID.
 
 service_release_name(ProgName) ->
     case find_release() of

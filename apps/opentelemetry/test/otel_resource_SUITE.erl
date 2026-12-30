@@ -286,7 +286,7 @@ service_instance_id_node_id1(_Config) ->
     Resource = otel_resource_detector:get_resource(),
     ResourceMap = otel_attributes:map(otel_resource:attributes(Resource)),
     ?assertNotMatch(#{'service.instance.id' := <<"test@localhost">>}, ResourceMap),
-    ?assert(maps:is_key('service.instance.id', ResourceMap)),
+    assert_uuid_v4(maps:get('service.instance.id', ResourceMap)),
 
     ok.
 
@@ -302,8 +302,14 @@ service_instance_id_node_id2(_Config) ->
     Resource = otel_resource_detector:get_resource(),
     ResourceMap = otel_attributes:map(otel_resource:attributes(Resource)),
     ?assertNotMatch(#{'service.instance.id' := <<"nonode@nohost">>}, ResourceMap),
-    ?assert(maps:is_key('service.instance.id', ResourceMap)),
+    assert_uuid_v4(maps:get('service.instance.id', ResourceMap)),
     ok.
+
+assert_uuid_v4(ServiceInstanceId) ->
+    ?assert(is_binary(ServiceInstanceId)),
+    ?assertMatch({match, _},
+                 re:run(ServiceInstanceId,
+                        "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")).
 
 release_service_name_no_version(_Config) ->
     try
