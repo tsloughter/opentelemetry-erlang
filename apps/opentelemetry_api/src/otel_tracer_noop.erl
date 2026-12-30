@@ -43,8 +43,14 @@
 start_span(Ctx, _, _SpanName, _) ->
     %% Spec: Behavior of the API in the absence of an installed SDK
     case otel_tracer:current_span_ctx(Ctx) of
-        Parent=#span_ctx{trace_id=TraceId} when TraceId =/= 0 ->
+        Parent=#span_ctx{trace_id=TraceId, is_recording=false} when TraceId =/= 0 ->
             Parent;
+        Parent=#span_ctx{trace_id=TraceId} when TraceId =/= 0 ->
+            %% The returned Span MUST be non-recording with the SpanContext of the parent.
+            %% Without this, updating or ending the returned Span would update or end
+            %% the parent.
+            Parent#span_ctx{is_recording=false,
+                            span_sdk=undefined};
         _ ->
             %% If the parent Context contains no valid Span,
             %% an empty non-recording Span MUST be returned

@@ -21,6 +21,7 @@ all() ->
      validations,
      update_span_data,
      noop_with_span,
+     noop_child_is_non_recording,
      can_create_link_from_span,
      hex_trace_ids].
 
@@ -251,6 +252,30 @@ noop_with_span(_Config) ->
 
     Result = some_result,
     ?assertEqual(Result, otel_tracer:with_span(Tracer, <<"span1">>, StartOpts, fun(_) -> Result end)),
+    ok.
+
+%% spec: without an SDK the returned span must be non-recording and have the
+%% SpanContext of the parent. It must not be possible to update or end the parent with it.
+noop_child_is_non_recording(_Config) ->
+    Tracer = {otel_tracer_noop, []},
+    Parent = (otel_tracer:non_recording_span(1, 2, 1))#span_ctx{is_valid=true,
+                                                                is_recording=true,
+                                                                span_sdk={not_called, []}},
+    Ctx = otel_tracer:set_current_span(otel_ctx:new(), Parent),
+
+    Child = otel_tracer:start_span(Ctx, Tracer, <<"span1">>, #{}),
+    ?assertEqual(Parent#span_ctx{is_recording=false, span_sdk=undefined}, Child),
+    ?assertNot(otel_span:set_attribute(Child, <<"key">>, <<"value">>)),
+    ?assertEqual(Child, otel_span:end_span(Child)),
+
+    ?assertEqual(Child, otel_tracer:with_span(Ctx, Tracer, <<"span1">>, #{},
+                                              fun(_) -> otel_tracer:current_span_ctx() end)),
+
+    %% a parent that is already non-recording is returned as is
+    NonRecording = otel_tracer:from_remote_span(1, 2, 1),
+    Ctx1 = otel_tracer:set_current_span(otel_ctx:new(), NonRecording),
+    ?assertEqual(NonRecording, otel_tracer:start_span(Ctx1, Tracer, <<"span1">>, #{})),
+
     ok.
 
 hex_trace_ids(_Config) ->

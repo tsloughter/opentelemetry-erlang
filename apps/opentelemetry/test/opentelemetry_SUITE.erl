@@ -40,7 +40,7 @@ all() ->
      {group, otel_batch_processor}].
 
 all_cases() ->
-    [with_span, macros, child_spans, disabled_sdk,
+    [with_span, macros, child_spans, noop_child_does_not_end_parent, disabled_sdk,
      update_span_data, tracer_instrumentation_scope, tracer_previous_ctx, stop_temporary_app,
      reset_after, attach_ctx, default_sampler, non_recording_ets_table,
      root_span_sampling_always_on, root_span_sampling_always_off,
@@ -545,6 +545,27 @@ child_spans(Config) ->
     [Span4] = assert_exported(Tid, SpanCtx4),
 
     ?assertEqual(EarlierTimestamp, Span4#span.start_time).
+
+noop_child_does_not_end_parent(Config) ->
+    Tid = ?config(tid, Config),
+
+    ParentCtx = ?start_span(<<"parent">>),
+    Ctx = otel_tracer:set_current_span(otel_ctx:new(), ParentCtx),
+
+    %% what a library in the `deny_list' gets as its tracer
+    ChildCtx = otel_tracer:start_span(Ctx, {otel_tracer_noop, []}, <<"child">>, #{}),
+    ?assertNot(otel_span:set_attribute(ChildCtx, <<"child">>, true)),
+    otel_span:end_span(ChildCtx),
+
+    %% only succeeds if the parent has not been ended
+    ?assert(otel_span:set_attribute(ParentCtx, <<"parent">>, true)),
+    otel_span:end_span(ParentCtx),
+
+    [#span{name=Name, attributes=Attributes}] = assert_exported(Tid, ParentCtx),
+    ?assertEqual(<<"parent">>, Name),
+    ?assertEqual(#{<<"parent">> => true}, otel_attributes:map(Attributes)),
+
+    ok.
 
 update_span_data(Config) ->
     Tid = ?config(tid, Config),
