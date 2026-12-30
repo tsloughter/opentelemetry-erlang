@@ -88,10 +88,17 @@ extract(Ctx, Carrier, _CarrierKeysFun, CarrierGet, _Options) ->
         undefined ->
             Ctx;
         String ->
-            Pairs = string:lexemes(String, [$,]),
+            %% split on bytes since the header is not guaranteed to be valid utf8
+            Pairs = binary:split(String, <<",">>, [global, trim_all]),
             {DecodedBaggage, _, _} =
                 lists:foldl(fun decode_within_limits/2, {#{}, 0, 0}, Pairs),
-            otel_baggage:set_to(Ctx, DecodedBaggage)
+            case map_size(DecodedBaggage) of
+                0 ->
+                    %% nothing could be parsed so keep any existing baggage
+                    Ctx;
+                _ ->
+                    otel_baggage:set_to(Ctx, DecodedBaggage)
+            end
     end.
 
 decode_within_limits(_Pair, {Acc, Count, Bytes}) when Count >= ?MAX_ENTRIES ->
@@ -104,8 +111,28 @@ decode_within_limits(Pair, {Acc, Count, Bytes}) ->
         false ->
             {Acc, Count, Bytes};
         true ->
-            [Key, Value] = string:split(Pair, "="),
-            {Acc#{decode_key(Key) => decode_value(Value)}, Count + 1, NewBytes}
+            %% malformed members are skipped but still count towards the limits
+            case decode_member(Pair) of
+                {Key, Value} ->
+                    {Acc#{Key => Value}, Count + 1, NewBytes};
+                malformed ->
+                    {Acc, Count + 1, NewBytes}
+            end
+    end.
+
+decode_member(Pair) ->
+    try
+        [EncodedKey, EncodedValue] = string:split(Pair, "="),
+        Key = decode_key(EncodedKey),
+        true = Key =/= <<>>,
+        {Key, decode_value(EncodedValue)}
+    catch
+        %% invalid percent encoding
+        throw:{error, _, _} ->
+            malformed;
+        %% no `=', an empty key or not utf8 before decoding
+        error:_ ->
+            malformed
     end.
 
 %%
@@ -133,7 +160,9 @@ decode_key(Key) ->
     percent_decode(string:trim(otel_utils:assert_to_binary(Key))).
 
 decode_value(ValueAndMetadata) ->
-    [Value | MetadataList] = string:lexemes(ValueAndMetadata, [$;]),
+    %% split off the value first because `lexemes' would drop it if it is empty
+    [Value | Metadata] = string:split(ValueAndMetadata, ";"),
+    MetadataList = lists:flatmap(fun(M) -> string:lexemes(M, [$;]) end, Metadata),
     {string_decode(Value), lists:filtermap(fun metadata_decode/1, MetadataList)}.
 
 metadata_decode(Metadata) ->
@@ -172,13 +201,13 @@ form_urlencode(Cs, [{encoding, Encoding}]) when is_list(Cs); is_binary(Cs) ->
 form_urlencode(Cs, _) ->
     throw({error,invalid_input, Cs}).
 
+%% unlike in form-urlencoding a space must be encoded as `%20' because `+' is a
+%% literal `+' in a baggage value
 html5_byte_encode(B) ->
     html5_byte_encode(B, <<>>).
 %%
 html5_byte_encode(<<>>, Acc) ->
     Acc;
-html5_byte_encode(<<$ ,T/binary>>, Acc) ->
-    html5_byte_encode(T, <<Acc/binary,$+>>);
 html5_byte_encode(<<H,T/binary>>, Acc) ->
     case is_url_char(H) of
         true ->
@@ -238,16 +267,18 @@ raw_decode(<<$%,C0,C1,Cs/binary>>, Acc) ->
 raw_decode(<<C,Cs/binary>>, Acc) ->
     raw_decode(Cs, <<Acc/binary, C>>);
 raw_decode(<<>>, Acc) ->
-    check_utf8(Acc).
+    replace_invalid_utf8(Acc).
 
-%% Returns Cs if it is utf8 encoded.
-check_utf8(Cs) ->
-    case unicode:characters_to_list(Cs) of
-        {incomplete,_,_} ->
-            throw({error,invalid_utf8,Cs});
-        {error,_,_} ->
-            throw({error,invalid_utf8,Cs});
-        _ -> Cs
+%% W3C Baggage requires decoded octets that are not utf8 to be replaced with the
+%% replacement code point, U+FFFD
+replace_invalid_utf8(Bin) ->
+    case unicode:characters_to_binary(Bin) of
+        {error, Valid, <<_, Rest/binary>>} ->
+            <<Valid/binary, 16#FFFD/utf8, (replace_invalid_utf8(Rest))/binary>>;
+        {incomplete, Valid, _} ->
+            <<Valid/binary, 16#FFFD/utf8>>;
+        Valid ->
+            Valid
     end.
 
 -spec is_hex_digit(non_neg_integer()) -> boolean().
