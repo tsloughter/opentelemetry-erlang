@@ -41,7 +41,7 @@ all() ->
 
 all_cases() ->
     [with_span, macros, child_spans, disabled_sdk,
-     update_span_data, tracer_instrumentation_scope, tracer_previous_ctx, stop_temporary_app,
+     update_span_data, event_and_link_order, tracer_instrumentation_scope, tracer_previous_ctx, stop_temporary_app,
      reset_after, attach_ctx, default_sampler, non_recording_ets_table,
      root_span_sampling_always_on, root_span_sampling_always_off,
      record_but_not_sample, record_exception_works, record_exception_with_message_works,
@@ -606,11 +606,33 @@ update_span_data(Config) ->
     ?assertMatch([#link{trace_id=LinkTraceId,
                         span_id=LinkSpanId}], otel_links:list(L)),
     ?assertMatch([#event{system_time_native=_,
-                         name = <<"event-name">>,
+                         name=event_1,
                          attributes=_},
                   #event{system_time_native=_,
-                         name=event_1,
+                         name = <<"event-name">>,
                          attributes=_}], otel_events:list(E)),
+
+    ok.
+
+%% events and links are kept in the order they were added to the span
+event_and_link_order(Config) ->
+    Tid = ?config(tid, Config),
+
+    TraceId = otel_id_generator:generate_trace_id(),
+    Links = opentelemetry:links([{TraceId, LinkSpanId, #{}, otel_tracestate:new()}
+                                 || LinkSpanId <- [1, 2, 3]]),
+    SpanCtx = ?start_span(<<"span-1">>, #{links => Links}),
+
+    otel_span:add_event(SpanCtx, event_1, #{}),
+    otel_span:add_events(SpanCtx, opentelemetry:events([{opentelemetry:timestamp(), event_2, #{}},
+                                                        {opentelemetry:timestamp(), event_3, #{}}])),
+    otel_span:add_event(SpanCtx, event_4, #{}),
+    otel_span:end_span(SpanCtx),
+
+    [#span{links=L, events=E}] = assert_exported(Tid, SpanCtx),
+    ?assertEqual([1, 2, 3], [LinkSpanId || #link{span_id=LinkSpanId} <- otel_links:list(L)]),
+    ?assertEqual([event_1, event_2, event_3, event_4],
+                 [Name || #event{name=Name} <- otel_events:list(E)]),
 
     ok.
 

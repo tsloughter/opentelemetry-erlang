@@ -92,15 +92,11 @@ zipkin_span(#span{start_time=StartTime,
      }.
 
 to_annotations(TimeEvents) ->
-    to_annotations(TimeEvents, []).
-
-to_annotations([], Annotations) ->
-    Annotations;
-to_annotations([#event{system_time_native=Timestamp,
-                       name=Name,
-                       attributes=Attributes} | Rest], Annotations) ->
-    to_annotations(Rest, [#zipkin_annotation{timestamp=erlang:convert_time_unit(Timestamp, native, microsecond),
-                                             value=annotation_value(Name, Attributes)} | Annotations]).
+    [#zipkin_annotation{timestamp=erlang:convert_time_unit(Timestamp, native, microsecond),
+                        value=annotation_value(Name, Attributes)}
+     || #event{system_time_native=Timestamp,
+               name=Name,
+               attributes=Attributes} <- TimeEvents].
 
 annotation_value(Name, Attributes) ->
     Annos = maps:fold(fun(Key, Value, Acc) ->

@@ -29,6 +29,7 @@
                  attribute_per_event_limit :: integer(),
                  attribute_value_length_limit :: integer() | infinity,
                  dropped :: integer(),
+                 %% newest event first
                  list :: [#event{}]
                 }).
 
@@ -46,8 +47,9 @@ new(EventCountLimit, AttributePerEventLimit, AttributeValueLengthLimit) ->
 add(NewEvents, Events) ->
     add_events(NewEvents, Events).
 
+%% returns the events in the order they were added
 list(#events{list=List}) ->
-    List.
+    lists:reverse(List).
 
 dropped(#events{dropped=Dropped}) ->
     Dropped.

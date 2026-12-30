@@ -55,9 +55,9 @@ create_links(List, LinkCountLimit, AttributePerLinkLimit, AttributeValueLengthLi
     create_links(List, LinkCountLimit, AttributePerLinkLimit, AttributeValueLengthLimit, 0, []).
 
 create_links([], _, _, _AttributeValueLengthLimit, Dropped, Links) ->
-    {Links, Dropped};
+    {lists:reverse(Links), Dropped};
 create_links(List, 0, _, _, Dropped, Links) ->
-    {Links, Dropped + length(List)};
+    {lists:reverse(Links), Dropped + length(List)};
 create_links([L | Rest], Limit, AttributePerLinkLimit, AttributeValueLengthLimit, Dropped, List) ->
     case new_link(L, AttributePerLinkLimit, AttributeValueLengthLimit) of
         drop ->
