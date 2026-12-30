@@ -215,6 +215,14 @@ merge_processor_config_(EnvMapping, Opts, ConfigMap, _AppEnv) ->
                         end
                 end, Opts, EnvMapping).
 
+%% values of OTEL_TRACES_SAMPLER that `transform(sampler, _)' can convert
+-define(OS_ENV_SAMPLERS, ["always_on",
+                          "always_off",
+                          "traceidratio",
+                          "parentbased_always_on",
+                          "parentbased_always_off",
+                          "parentbased_traceidratio"]).
+
 %% sampler configuration is unique since it has the _ARG that is a sort of
 %% sub-configuration of the sampler config, and isn't a list.
 -spec sampler(list(), t()) -> t().
@@ -222,17 +230,35 @@ sampler(AppEnv, ConfigMap) ->
     OSVar = "OTEL_TRACES_SAMPLER",
     Key = sampler,
     Transform = sampler,
-    case os:getenv("OTEL_TRACES_SAMPLER") of
-        false ->
+    case os_env_sampler() of
+        undefined ->
             case proplists:get_value(Key, AppEnv) of
                 undefined ->
                     ConfigMap;
                 Sampler ->
                     update_config_map(OSVar, Key, Transform, Sampler, ConfigMap)
             end;
-        OSEnvSampler->
-            SamplerTuple = {OSEnvSampler, os:getenv("OTEL_TRACES_SAMPLER_ARG")},
+        SamplerTuple ->
             update_config_map(OSVar, Key, Transform, SamplerTuple, ConfigMap)
+    end.
+
+%% the spec requires an empty value to be treated the same as the variable not being
+%% set and an unknown value to be ignored after logging a warning
+os_env_sampler() ->
+    case os:getenv("OTEL_TRACES_SAMPLER") of
+        false ->
+            undefined;
+        "" ->
+            undefined;
+        Sampler ->
+            case lists:member(Sampler, ?OS_ENV_SAMPLERS) of
+                true ->
+                    {Sampler, os:getenv("OTEL_TRACES_SAMPLER_ARG")};
+                false ->
+                    ?LOG_WARNING("Ignoring unknown sampler ~ts in OS environment variable $OTEL_TRACES_SAMPLER",
+                                 [Sampler]),
+                    undefined
+            end
     end.
 
 %% requires `ConfigMap' contains every key and its default

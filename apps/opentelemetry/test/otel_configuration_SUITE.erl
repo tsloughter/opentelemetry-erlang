@@ -21,6 +21,7 @@
 all() ->
     [empty_os_environment, sampler, sampler_parent_based, sampler_parent_based_zero,
      sampler_trace_id, sampler_trace_id_default, sampler_parent_based_one,
+     sampler_unknown, sampler_empty,
      log_level, propagators, propagators_b3, propagators_b3multi, otlp_exporter,
      jaeger_exporter, zipkin_exporter, none_exporter, app_env_exporter,
      otlp_metrics_exporter, none_metrics_exporter, span_limits, bad_span_limits,
@@ -57,6 +58,19 @@ init_per_testcase(propagators_b3multi, Config) ->
     [{os_vars, Vars} | Config];
 init_per_testcase(sampler, Config) ->
     Vars = [{"OTEL_TRACES_SAMPLER", "parentbased_always_off"}],
+
+    setup_env(Vars),
+
+    [{os_vars, Vars} | Config];
+init_per_testcase(sampler_unknown, Config) ->
+    Vars = [{"OTEL_TRACES_SAMPLER", "afakeone"},
+            {"OTEL_TRACES_SAMPLER_ARG", "0.5"}],
+
+    setup_env(Vars),
+
+    [{os_vars, Vars} | Config];
+init_per_testcase(sampler_empty, Config) ->
+    Vars = [{"OTEL_TRACES_SAMPLER", ""}],
 
     setup_env(Vars),
 
@@ -228,6 +242,25 @@ sampler(_Config) ->
 sampler_parent_based(_Config) ->
     ?assertMatch({parent_based, #{root := {trace_id_ratio_based, 0.5}}},
                  maps:get(sampler, otel_configuration:merge_with_os([]))),
+
+    ok.
+
+%% a sampler name we do not know is the same as the variable not being set
+sampler_unknown(_Config) ->
+    ?assertEqual({parent_based, #{root => always_on}},
+                 maps:get(sampler, otel_configuration:merge_with_os([]))),
+
+    ?assertEqual(always_off,
+                 maps:get(sampler, otel_configuration:merge_with_os([{sampler, always_off}]))),
+
+    ok.
+
+sampler_empty(_Config) ->
+    ?assertEqual({parent_based, #{root => always_on}},
+                 maps:get(sampler, otel_configuration:merge_with_os([]))),
+
+    ?assertEqual(always_off,
+                 maps:get(sampler, otel_configuration:merge_with_os([{sampler, always_off}]))),
 
     ok.
 
