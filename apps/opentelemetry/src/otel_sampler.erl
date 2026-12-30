@@ -129,8 +129,8 @@ should_sample({Sampler, _, Config}, Ctx, TraceId, Links, SpanName, Kind, Attribu
     case Sampler:should_sample(Ctx, TraceId, Links, SpanName, Kind, Attributes, Config) of
         %% to support backwards compatibility with when `tracestate' was just a list, not
         %% a record, we accept a list and create a new `tracestate'
-        {Decision, Attributes, Tracestate} when is_list(Tracestate) ->
-            {Decision, Attributes, otel_tracestate:new(Tracestate)};
+        {Decision, SamplerAttributes, Tracestate} when is_list(Tracestate) ->
+            {Decision, SamplerAttributes, otel_tracestate:new(Tracestate)};
         Result ->
             Result
     end.

@@ -10,7 +10,7 @@
 
 all() ->
     [trace_id_ratio_based, parent_based, get_description, custom_sampler_module,
-     custom_attributes_sampler].
+     custom_attributes_sampler, list_tracestate].
 
 init_per_suite(Config) ->
     application:load(opentelemetry),
@@ -256,6 +256,23 @@ span_ctx(TraceFlags, IsRemote) ->
               hex_span_id = <<"0000000000000000">>,
               trace_flags=TraceFlags,
               is_remote=IsRemote}.
+
+%% samplers can return `tracestate' as a list, no matter what attributes they return
+list_tracestate(_Config) ->
+    SpanName = <<"span-name">>,
+    %% `static_sampler' always returns `[]' for both the attributes and the tracestate
+    Sampler = otel_sampler:new({static_sampler, #{SpanName => ?RECORD_AND_SAMPLE}}),
+    [?assertEqual({?RECORD_AND_SAMPLE, [], otel_tracestate:new()},
+                  otel_sampler:should_sample(Sampler,
+                                             otel_ctx:new(),
+                                             otel_id_generator:generate_trace_id(),
+                                             otel_links:new([], 128, 128, 128),
+                                             SpanName,
+                                             ?SPAN_KIND_INTERNAL,
+                                             Attributes))
+     || Attributes <- [[], #{}, #{<<"key">> => <<"value">>}]],
+
+    ok.
 
 custom_sampler_module(_Config) ->
     SpanName = <<"span-name">>,
