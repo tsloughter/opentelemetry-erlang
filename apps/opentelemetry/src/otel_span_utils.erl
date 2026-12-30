@@ -87,9 +87,12 @@ new_span_ctx(Ctx, IdGeneratorModule) ->
             {root_span_ctx(IdGeneratorModule), undefined, undefined};
         ParentSpanCtx=#span_ctx{span_id=ParentSpanId, is_remote=ParentIsRemote} ->
             %% keep the rest of the parent span ctx, simply need to update the span_id
+            %% and mark it as local since this span is created here even if its parent wasn't
             SpanId = IdGeneratorModule:generate_span_id(),
             HexSpanId = otel_utils:encode_hex(<<SpanId:64>>),
-            {ParentSpanCtx#span_ctx{span_id=SpanId, hex_span_id=HexSpanId}, ParentSpanId, ParentIsRemote}
+            {ParentSpanCtx#span_ctx{span_id=SpanId,
+                                    hex_span_id=HexSpanId,
+                                    is_remote=false}, ParentSpanId, ParentIsRemote}
     end.
 
 root_span_ctx(IdGeneratorModule) ->

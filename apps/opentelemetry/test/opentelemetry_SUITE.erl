@@ -40,7 +40,7 @@ all() ->
      {group, otel_batch_processor}].
 
 all_cases() ->
-    [with_span, macros, child_spans, disabled_sdk,
+    [with_span, macros, child_spans, child_of_remote_parent, disabled_sdk,
      update_span_data, tracer_instrumentation_scope, tracer_previous_ctx, stop_temporary_app,
      reset_after, attach_ctx, default_sampler, non_recording_ets_table,
      root_span_sampling_always_on, root_span_sampling_always_off,
@@ -545,6 +545,33 @@ child_spans(Config) ->
     [Span4] = assert_exported(Tid, SpanCtx4),
 
     ?assertEqual(EarlierTimestamp, Span4#span.start_time).
+
+%% `is_remote' describes where a span context came from, so only the context
+%% extracted from a carrier is remote and never a span started from it
+child_of_remote_parent(Config) ->
+    Tid = ?config(tid, Config),
+    Tracer = opentelemetry:get_tracer(),
+
+    RemoteCtx = otel_tracer:from_remote_span(otel_id_generator:generate_trace_id(),
+                                             otel_id_generator:generate_span_id(),
+                                             1),
+    Ctx1 = otel_tracer:set_current_span(otel_ctx:new(), RemoteCtx),
+    ChildCtx = otel_tracer:start_span(Ctx1, Tracer, <<"child">>, #{}),
+    ?assertMatch(#span_ctx{is_remote=false}, ChildCtx),
+
+    Ctx2 = otel_tracer:set_current_span(Ctx1, ChildCtx),
+    GrandchildCtx = otel_tracer:start_span(Ctx2, Tracer, <<"grandchild">>, #{}),
+    ?assertMatch(#span_ctx{is_remote=false}, GrandchildCtx),
+
+    otel_span:end_span(GrandchildCtx),
+    otel_span:end_span(ChildCtx),
+
+    [Child] = assert_exported(Tid, ChildCtx),
+    ?assertEqual(true, Child#span.parent_span_is_remote),
+    [Grandchild] = assert_exported(Tid, GrandchildCtx),
+    ?assertEqual(false, Grandchild#span.parent_span_is_remote),
+
+    ok.
 
 update_span_data(Config) ->
     Tid = ?config(tid, Config),
